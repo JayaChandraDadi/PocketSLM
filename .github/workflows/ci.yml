@@ -1,0 +1,22 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
+      - run: ./build/pocketslm-tests
+      - run: ./build/bench-sampler 151936 500
+      - run: pip install pytest && pytest -q tests/test_bench_parsing.py
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build-llama -DPOCKET_WITH_LLAMA=ON -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build-llama -j --target pocket-server
+      - run: pip install gguf numpy && python scripts/make_tiny_model.py /tmp/tiny.gguf
+      - run: |
+          ./build-llama/pocket-server -m /tmp/tiny.gguf -ngl 0 --port 8090 --cache-min 16 &
+          until curl -sf localhost:8090/health; do sleep 1; done
+          python tests/server_smoke.py --url http://127.0.0.1:8090
