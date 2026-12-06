@@ -4,7 +4,8 @@
 For every GGUF file and every ``-ngl`` value it records:
 
 * prompt processing and generation speed (``llama-bench -o json``)
-* peak host RSS (``/usr/bin/time -v``) and peak VRAM (polling ``nvidia-smi``)
+* peak RSS (``/usr/bin/time``; on Apple silicon this includes the Metal buffers, since memory is
+  unified) and peak VRAM on NVIDIA cards (polling ``nvidia-smi``)
 * perplexity on a text file (``llama-perplexity``), once per quant, as the quality signal
 
 and writes ``results.csv`` plus a markdown table you can paste into the README.
@@ -80,13 +81,17 @@ def parse_ppl(text: str) -> tuple[float, float] | None:
     return (float(m.group(1)), float(m.group(2))) if m else None
 
 
-_RSS = re.compile(r"Maximum resident set size \(kbytes\): (\d+)")
+_RSS = re.compile(r"Maximum resident set size \(kbytes\): (\d+)")          # GNU time -v (Linux), kB
+_RSS_BSD = re.compile(r"^\s*(\d+)\s+maximum resident set size", re.M)        # BSD time -l (macOS), bytes
 
 
 def parse_time_v(text: str) -> float | None:
-    """Peak RSS in GB from GNU time -v output."""
-    m = _RSS.search(text)
-    return int(m.group(1)) / 1e6 if m else None
+    """Peak RSS in GB from GNU `time -v` (Linux) or BSD `time -l` (macOS) output."""
+    if m := _RSS.search(text):
+        return int(m.group(1)) / 1e6
+    if m := _RSS_BSD.search(text):
+        return int(m.group(1)) / 1e9
+    return None
 
 
 # ---------------------------------------------------------------- running
@@ -137,9 +142,9 @@ def run_bench(args, model: str, ngl: int) -> Row:
            "-n", str(args.n_gen), "-r", str(args.reps), "-t", str(args.threads), "-o", "json"]
     if args.flash_attn:
         cmd += ["-fa", "1"]
-    timev = shutil.which("time") or ("/usr/bin/time" if os.path.exists("/usr/bin/time") else None)
-    if timev:
-        cmd = [timev, "-v", *cmd]
+    # /usr/bin/time, not the shell builtin: GNU on Linux takes -v, BSD on macOS takes -l
+    if os.path.exists("/usr/bin/time"):
+        cmd = ["/usr/bin/time", "-l" if sys.platform == "darwin" else "-v", *cmd]
     with VramPoller() as vram:
         p = subprocess.run(cmd, capture_output=True, text=True)
     if p.returncode != 0:

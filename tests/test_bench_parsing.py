@@ -30,6 +30,7 @@ def test_parse_ppl_and_rss():
     assert sweep.parse_ppl("...\nFinal estimate: PPL = 9.1234 +/- 0.05678\n") == (9.1234, 0.05678)
     assert sweep.parse_ppl("no estimate") is None
     assert sweep.parse_time_v("\tMaximum resident set size (kbytes): 2500000\n") == 2.5
+    assert sweep.parse_time_v("        0.52 real\n  2500000000  maximum resident set size\n") == 2.5  # macOS
 
 
 def test_quant_of():
